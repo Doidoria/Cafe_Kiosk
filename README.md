@@ -159,11 +159,13 @@ firestore.rules       Firestore 보안 규칙
 
 ## 화면
 
+## 화면
+
 ### 키오스크 (`/`)
-<!-- 키오스크 캡처(1080×1920): 이 줄 아래에 이미지를 넣고 width="360" 지정 -->
+<img src="https://github.com/user-attachments/assets/53a13a39-0bfc-42cf-a00c-2f82add7640b" alt="키오스크" width="360" /> <img src="https://github.com/user-attachments/assets/1b306574-a09e-45f5-bf67-8279e407f869" alt="키오스크 장바구니" width="360" />
 
 ### 관리자 · 픽업 안내
 
 | 주문 보드 (`/admin`) | 매출 기록 (`/admin`) | 픽업 안내 (`/display`) |
 | --- | --- | --- |
-| <!-- 주문 보드 캡처(1920×1080) --> | <!-- 매출 기록 캡처(1920×1080) --> | <!-- 픽업 안내 캡처(1920×1080) --> |
+| <img src="https://github.com/user-attachments/assets/648381a7-31ec-4448-81b5-4a4b817b18aa" alt="주문 보드" width="320" /> | <img src="https://github.com/user-attachments/assets/34641af1-98c4-4de1-9a07-8e9833ae0974" alt="매출 기록" width="320" /> | <img src="https://github.com/user-attachments/assets/5dce26e9-c4df-4a85-93d1-1681e50a16ba" alt="픽업 안내" width="320" /> |

@@ -1,37 +1,28 @@
 import {
-  collection, doc, getDocs, increment, query, runTransaction, updateDoc, where, writeBatch,
+  collection, doc, getDocs, increment, query, updateDoc, where, writeBatch,
 } from "firebase/firestore";
 import { db } from "../app/firebase";
-import type { CartItem, Order } from "../types";
-import { getDateKey, getTimeLabel } from "./date";
+import type { CartItem, Order, OrderRequestItem, OrderResponse } from "../types";
 
 const BATCH_LIMIT = 450; // Firestore 배치 한도(500)보다 여유 있게
 
-/**
- * 날짜별 카운터를 트랜잭션으로 올리면서 주문을 생성한다.
- * 개수를 세서 +1 하는 방식은 동시 주문 시 번호가 겹치기 때문.
- */
-export async function createOrder(items: CartItem[], totalPrice: number): Promise<number> {
-  const now = new Date();
-  const dateKey = getDateKey(now);
-  const counterRef = doc(db, "cafe_counters", dateKey);
-  const orderRef = doc(collection(db, "cafe_orders"));
+/** 서버가 주문 금액을 다시 계산할 때 쓰는 최소 정보만 보낸다 (가격은 보내지 않음) */
+export async function createOrder(items: CartItem[]): Promise<OrderResponse> {
+  const payload: { items: OrderRequestItem[] } = {
+    items: items.map(({ id, quantity, options }) => ({ menuId: id, quantity, ...(options && { options }) })),
+  };
 
-  return runTransaction(db, async (tx) => {
-    const snap = await tx.get(counterRef);
-    const next = (snap.exists() ? (snap.data().count as number) : 0) + 1;
-    tx.set(counterRef, { count: next });
-    tx.set(orderRef, {
-      orderNumber: next,
-      items,
-      totalPrice,
-      status: "waiting",
-      createdAt: now.toISOString(),
-      date: dateKey,
-      time: getTimeLabel(now),
-    });
-    return next;
+  const res = await fetch("/api/orders", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
   });
+  const data = await res.json().catch(() => null);
+
+  if (!res.ok) {
+    throw new Error(data?.message ?? "주문 처리 중 문제가 발생했습니다.");
+  }
+  return data as OrderResponse;
 }
 
 export async function completeOrder(orderId: string): Promise<void> {

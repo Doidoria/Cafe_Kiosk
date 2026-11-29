@@ -37,3 +37,15 @@ export interface Order {
   date: string;
   time: string;
 }
+
+/** 주문 API 요청: 가격은 보내지 않고 서버가 DB 기준으로 계산한다 */
+export interface OrderRequestItem {
+  menuId: string;
+  quantity: number;
+  options?: CartOptions;
+}
+
+export interface OrderResponse {
+  orderNumber: number;
+  totalPrice: number;
+}

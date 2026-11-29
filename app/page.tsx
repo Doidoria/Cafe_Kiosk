@@ -20,7 +20,7 @@ const categories: { id: 'all' | Category; name: string }[] = [
 ];
 
 export default function Home() {
-  const { cart, totalPrice, addToCart, clearCart } = useCartStore();
+  const { cart, addToCart, clearCart } = useCartStore();
   const { menus, isLoading } = useMenus();
 
   const [activeCategory, setActiveCategory] = useState<'all' | Category>('all');
@@ -41,7 +41,7 @@ export default function Home() {
       return;
     }
 
-    // 장바구니에 담은 뒤 품절되거나 삭제된 메뉴는 주문하지 않는다
+    // 서버에서도 검증하지만, 요청 전에 미리 알려주기 위해 한 번 더 확인
     const unavailable = cart.filter((c) => {
       const menu = menus.find((m) => m.id === c.id);
       return !menu || menu.isSoldOut;
@@ -53,12 +53,13 @@ export default function Home() {
 
     setIsPaying(true);
     try {
-      const orderNumber = await createOrder(cart, totalPrice);
-      setReceipt({ orderNumber, totalPrice });
+      // 영수증에는 서버가 계산한 금액을 보여준다
+      const result = await createOrder(cart);
+      setReceipt(result);
       clearCart();
     } catch (error) {
       console.error(error);
-      toast.error('주문 처리 중 문제가 발생했습니다. 다시 시도해 주세요.');
+      toast.error(error instanceof Error ? error.message : '주문 처리 중 문제가 발생했습니다.');
     } finally {
       setIsPaying(false);
     }

@@ -159,8 +159,6 @@ firestore.rules       Firestore 보안 규칙
 
 ## 화면
 
-## 화면
-
 ### 키오스크 (`/`)
 <img src="https://github.com/user-attachments/assets/53a13a39-0bfc-42cf-a00c-2f82add7640b" alt="키오스크" width="360" /> <img src="https://github.com/user-attachments/assets/1b306574-a09e-45f5-bf67-8279e407f869" alt="키오스크 장바구니" width="360" />
 

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import type { Category, Menu } from "../../types";
 import { addMenu, deleteMenu, seedDefaultMenus, setSoldOut, updateMenu } from "../../lib/menus";
-import { PRESET_MENU_IMAGES, MAX_IMAGE_URL_LENGTH, isValidImageUrl } from "../../lib/menuImages";
+import { PRESET_MENU_IMAGES, MAX_IMAGE_URL_LENGTH, isLocalImage, isValidImageUrl } from "../../lib/menuImages";
 import { confirmDialog, toast } from "../../store/useFeedbackStore";
 
 const EMPTY_FORM: { name: string; price: string; category: Category } = { name: '', price: '', category: 'coffee' };
@@ -82,7 +82,8 @@ function MenuForm({ editingMenu, onDone }: MenuFormProps) {
           </div>
           <input
             type="url"
-            value={imageUrl}
+            // 기본 이미지(/menus/...)는 상대 경로라 url 입력칸에 넣으면 브라우저 검증에 걸리므로 외부 주소만 표시
+            value={isLocalImage(imageUrl) ? '' : imageUrl}
             maxLength={MAX_IMAGE_URL_LENGTH}
             onChange={e => setImageUrl(e.target.value)}
             placeholder="또는 이미지 주소 입력 (https://...)"

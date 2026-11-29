@@ -1,0 +1,61 @@
+rules_version = '2';
+
+// ⚠️ 이 Firebase 프로젝트(dotaikun-web)는 DoTaiKun-WEB과 함께 사용 중입니다.
+//    이 파일만 배포하면 DoTaiKun 컬렉션 접근이 모두 막히므로, DoTaiKun 규칙과 합쳐서 배포하세요.
+// ⚠️ ADMIN_UID 를 Firebase 콘솔 > Authentication 에서 만든 관리자 계정 UID로 바꾸세요.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAdmin() {
+      return request.auth != null && request.auth.uid in ['ADMIN_UID'];
+    }
+
+    // 메뉴: 누구나 조회, 관리자만 수정
+    match /cafe_menus/{menuId} {
+      allow read: if true;
+      allow write: if isAdmin()
+        && request.resource.data.name is string
+        && request.resource.data.name.size() <= 30
+        && request.resource.data.price is int
+        && request.resource.data.price > 0
+        && request.resource.data.category in ['coffee', 'beverage', 'tea', 'dessert']
+        && request.resource.data.isSoldOut is bool;
+      allow delete: if isAdmin();
+    }
+
+    // 일일 주문번호 카운터: 1부터 시작해 1씩만 증가 가능
+    match /cafe_counters/{dateKey} {
+      allow read: if true;
+      allow create: if request.resource.data.keys().hasOnly(['count'])
+        && request.resource.data.count == 1;
+      allow update: if request.resource.data.keys().hasOnly(['count'])
+        && request.resource.data.count == resource.data.count + 1;
+      allow delete: if isAdmin();
+    }
+
+    // 주문: 키오스크는 생성만, 조회/처리/삭제는 관리자만
+    match /cafe_orders/{orderId} {
+      allow read, delete: if isAdmin();
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && request.resource.data.status == 'completed';
+      allow create: if request.resource.data.keys().hasOnly(
+            ['orderNumber', 'items', 'totalPrice', 'status', 'createdAt', 'date', 'time'])
+        && request.resource.data.status == 'waiting'
+        && request.resource.data.totalPrice is int
+        && request.resource.data.totalPrice > 0
+        && request.resource.data.items is list
+        && request.resource.data.items.size() > 0
+        && request.resource.data.items.size() <= 30
+        // 같은 트랜잭션에서 증가시킨 카운터 값과 주문번호가 일치해야 함
+        && request.resource.data.orderNumber
+           == getAfter(/databases/$(database)/documents/cafe_counters/$(request.resource.data.date)).data.count;
+      // 참고: 개별 메뉴 가격 검증은 규칙만으로 한계가 있어 서버(Cloud Functions) 처리가 필요합니다.
+    }
+
+    // 일별 매출 집계: 관리자 전용
+    match /daily_sales/{dateKey} {
+      allow read, write: if isAdmin();
+    }
+  }
+}

@@ -2,11 +2,13 @@
 
 import { useState, useEffect } from "react";
 import { useCartStore } from "../store/useCartStore";
-import { collection, addDoc, getDocs, query, where, onSnapshot } from "firebase/firestore";
+import { collection, doc, onSnapshot, runTransaction } from "firebase/firestore";
 import { db } from "./firebase";
 import Image from "next/image";
+import type { CartItem, Category, Menu } from "../types";
+import { getDateKey, getTimeLabel } from "../lib/date";
 
-const categories = [
+const categories: { id: 'all' | Category; name: string }[] = [
   { id: 'all', name: '전체' },
   { id: 'coffee', name: '커피' },
   { id: 'beverage', name: '음료' },
@@ -14,89 +16,110 @@ const categories = [
   { id: 'dessert', name: '디저트/스낵' },
 ];
 
+const MAX_QUANTITY = 20;
+const MAX_SHOT = 3;
+
+interface Receipt {
+  orderNumber: number;
+  totalPrice: number;
+}
+
 export default function Home() {
   const { cart, addToCart, removeFromCart, updateQuantity, clearCart, totalPrice } = useCartStore();
-  const [menuItems, setMenuItems] = useState<any[]>([]);
-  const [selectedMenu, setSelectedMenu] = useState<any>(null);
+  const [menuItems, setMenuItems] = useState<Menu[]>([]);
+  const [selectedMenu, setSelectedMenu] = useState<Menu | null>(null);
+  const isDessert = selectedMenu?.category === 'dessert';
 
-  const [activeCategory, setActiveCategory] = useState<string>('all');
+  const [activeCategory, setActiveCategory] = useState<'all' | Category>('all');
   const [temp, setTemp] = useState<'HOT' | 'ICE'>('ICE');
   const [size, setSize] = useState<'Regular' | 'Large'>('Regular');
   const [shot, setShot] = useState<number>(0);
   const [quantity, setQuantity] = useState<number>(1);
 
   const [isPaying, setIsPaying] = useState(false);
-  const [receipt, setReceipt] = useState<any>(null);
+  const [receipt, setReceipt] = useState<Receipt | null>(null);
 
+  // 메뉴는 문서 수가 적고 품절 상태를 즉시 반영해야 하므로 실시간 리스너 유지
   useEffect(() => {
     const unsub = onSnapshot(collection(db, "cafe_menus"), (snapshot) => {
-      const menus = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-      menus.sort((a: any, b: any) => a.createdAt - b.createdAt);
+      const menus = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }) as Menu);
+      menus.sort((a, b) => a.createdAt - b.createdAt);
       setMenuItems(menus);
     });
     return () => unsub();
   }, []);
 
-  const handleMenuClick = (item: any) => {
-    if (item.isSoldOut) return;
+  // 영수증 5초 뒤 자동 닫힘 (언마운트/수동 닫기 시 타이머 정리)
+  useEffect(() => {
+    if (!receipt) return;
+    const timer = setTimeout(() => setReceipt(null), 5000);
+    return () => clearTimeout(timer);
+  }, [receipt]);
 
+  const handleMenuClick = (item: Menu) => {
+    if (item.isSoldOut) return;
     setTemp('ICE'); setSize('Regular'); setShot(0); setQuantity(1);
-    if (item.category === 'dessert') {
-      setSelectedMenu({ ...item, isDessert: true });
-      return;
-    }
     setSelectedMenu(item);
   };
 
   const handleAddToCart = () => {
-    const optionPrice = selectedMenu.isDessert ? 0 : (size === 'Large' ? 500 : 0) + (shot * 500);
-    const finalPrice = selectedMenu.price + optionPrice;
-    const uniqueCartId = selectedMenu.isDessert 
-      ? `${selectedMenu.id}-default` 
-      : `${selectedMenu.id}-${temp}-${size}-${shot}`;
-
-    const cartItemData: any = {
-      cartItemId: uniqueCartId, 
-      id: selectedMenu.id, 
-      name: selectedMenu.name, 
-      price: finalPrice, 
-      quantity: quantity
+    if (!selectedMenu) return;
+    const optionPrice = isDessert ? 0 : (size === 'Large' ? 500 : 0) + (shot * 500);
+    const cartItemData: CartItem = {
+      cartItemId: isDessert ? `${selectedMenu.id}-default` : `${selectedMenu.id}-${temp}-${size}-${shot}`,
+      id: selectedMenu.id,
+      name: selectedMenu.name,
+      price: selectedMenu.price + optionPrice,
+      quantity,
     };
-
-    if (!selectedMenu.isDessert) {
-      cartItemData.options = { temperature: temp, size: size, shot: shot };
+    // Firestore는 undefined 필드를 거부하므로 옵션이 있을 때만 추가
+    if (!isDessert) {
+      cartItemData.options = { temperature: temp, size, shot };
     }
-
     addToCart(cartItemData);
-    setSelectedMenu(null); 
+    setSelectedMenu(null);
   };
 
   const handleCheckout = async () => {
     if (cart.length === 0) return alert('메뉴를 먼저 담아주세요!');
+
+    // 장바구니에 담은 뒤 품절/삭제된 메뉴 차단
+    const unavailable = cart.filter((c) => {
+      const menu = menuItems.find((m) => m.id === c.id);
+      return !menu || menu.isSoldOut;
+    });
+    if (unavailable.length > 0) {
+      return alert(`품절되었거나 판매 중지된 메뉴가 있습니다: ${unavailable.map((u) => u.name).join(', ')}`);
+    }
+
     setIsPaying(true);
     try {
       const now = new Date();
-      const dateStr = now.toLocaleDateString('ko-KR', { year: 'numeric', month: '2-digit', day: '2-digit' }).replace(/\. /g, '-').replace('.', '');
-      const q = query(collection(db, "cafe_orders"), where("date", "==", dateStr));
-      const querySnapshot = await getDocs(q);
-      const orderNumber = querySnapshot.size + 1;
+      const dateKey = getDateKey(now);
+      const counterRef = doc(db, "cafe_counters", dateKey);
+      const orderRef = doc(collection(db, "cafe_orders"));
 
-      const orderData = {
-        orderNumber,
-        items: cart,
-        totalPrice: totalPrice,
-        status: "waiting",
-        createdAt: now.toISOString(),
-        date: dateStr,
-        time: now.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-      };
+      // 트랜잭션으로 일일 주문번호를 원자적으로 증가 → 동시 주문 시 번호 중복 방지, 결제당 읽기 1회
+      const orderNumber = await runTransaction(db, async (tx) => {
+        const snap = await tx.get(counterRef);
+        const next = (snap.exists() ? (snap.data().count as number) : 0) + 1;
+        tx.set(counterRef, { count: next });
+        tx.set(orderRef, {
+          orderNumber: next,
+          items: cart,
+          totalPrice,
+          status: "waiting",
+          createdAt: now.toISOString(),
+          date: dateKey,
+          time: getTimeLabel(now),
+        });
+        return next;
+      });
 
-      await addDoc(collection(db, "cafe_orders"), orderData);
-      setReceipt(orderData);
+      setReceipt({ orderNumber, totalPrice });
       clearCart();
-      setTimeout(() => setReceipt(null), 5000);
-
     } catch (error) {
+      console.error(error);
       alert("결제 처리 중 문제가 발생했습니다.");
     } finally {
       setIsPaying(false);
@@ -130,7 +153,7 @@ export default function Home() {
           {menuItems.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-gray-400">
               <p className="text-xl font-bold mb-2">메뉴를 불러오는 중이거나 등록된 메뉴가 없습니다.</p>
-              <p className="text-sm">어드민 페이지의 '메뉴 관리' 탭에서 기본 메뉴를 세팅해주세요!</p>
+              <p className="text-sm">어드민 페이지의 ‘메뉴 관리’ 탭에서 기본 메뉴를 세팅해주세요!</p>
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
@@ -156,7 +179,7 @@ export default function Home() {
                         alt={item.name}
                         fill
                         className="object-cover transition-transform duration-300 group-hover:scale-105"
-                        sizes="(max-w-768px) 100vw, (max-w-1200px) 50vw, 25vw"
+                        sizes="(max-width: 640px) 100vw, (max-width: 1280px) 33vw, 25vw"
                       />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center text-gray-300 text-sm font-bold">NO IMAGE</div>
@@ -193,7 +216,7 @@ export default function Home() {
           ) : (
             cart.map((item) => (
               <div key={item.cartItemId} className="flex flex-col bg-gray-50/50 p-4 rounded-xl border border-gray-100 shadow-sm relative group">
-                <button onClick={() => removeFromCart(item.cartItemId)} className="absolute -top-2 -right-2 w-7 h-7 bg-[#FAF5E8] border-2 border-gray-100 text-red-500 rounded-full flex items-center justify-center font-bold shadow-md opacity-0 group-hover:opacity-100 transition-opacity">×</button>
+                <button onClick={() => removeFromCart(item.cartItemId)} className="absolute -top-2 -right-2 w-9 h-9 bg-[#FAF5E8] border-2 border-gray-100 text-red-500 rounded-full flex items-center justify-center font-bold shadow-md active:scale-90 transition-transform">×</button>
                 <div className="flex justify-between items-start mb-2">
                   <div className="flex-1">
                     <p className="font-bold text-[17px] text-gray-800">{item.name}</p>
@@ -241,7 +264,7 @@ export default function Home() {
             </div>
 
             <div className="p-7 flex flex-col gap-6 bg-gray-50/50">
-              {!selectedMenu.isDessert && (
+              {!isDessert && (
                 <>
                   <div>
                     <p className="font-bold text-gray-800 mb-3 text-lg">온도</p>
@@ -263,7 +286,7 @@ export default function Home() {
                       <div className="flex items-center gap-5 bg-white p-3 rounded-2xl border border-gray-100 inline-flex shadow-inner">
                         <button onClick={() => setShot(Math.max(0, shot - 1))} className="w-12 h-12 rounded-full bg-gray-100 font-bold text-3xl text-gray-500">-</button>
                         <span className="text-3xl font-black w-8 text-center text-[#224E48]">{shot}</span>
-                        <button onClick={() => setShot(shot + 1)} className="w-12 h-12 rounded-full bg-[#D8B868] font-bold text-3xl text-[#224E48]">+</button>
+                        <button onClick={() => setShot(Math.min(MAX_SHOT, shot + 1))} className="w-12 h-12 rounded-full bg-[#D8B868] font-bold text-3xl text-[#224E48]">+</button>
                       </div>
                     </div>
                   )}
@@ -274,14 +297,14 @@ export default function Home() {
                 <div className="flex items-center gap-5 bg-white p-3 rounded-2xl border border-gray-100 inline-flex shadow-inner">
                   <button onClick={() => setQuantity(Math.max(1, quantity - 1))} className="w-12 h-12 rounded-full bg-gray-100 font-bold text-3xl text-gray-500">-</button>
                   <span className="text-3xl font-black w-8 text-center text-[#224E48]">{quantity}</span>
-                  <button onClick={() => setQuantity(quantity + 1)} className="w-12 h-12 rounded-full bg-[#D8B868] font-bold text-3xl text-[#224E48]">+</button>
+                  <button onClick={() => setQuantity(Math.min(MAX_QUANTITY, quantity + 1))} className="w-12 h-12 rounded-full bg-[#D8B868] font-bold text-3xl text-[#224E48]">+</button>
                 </div>
               </div>
             </div>
 
             <div className="p-6 border-t border-gray-100 bg-white shadow-inner">
               <button onClick={handleAddToCart} className="w-full py-5 bg-[#224E48] text-[#FAF5E8] font-black rounded-2xl shadow-xl transition-all active:scale-95 text-2xl tracking-wide">
-                {((selectedMenu.price + (selectedMenu.isDessert ? 0 : (size === 'Large' ? 500 : 0) + (shot * 500))) * quantity).toLocaleString()}원 담기
+                {((selectedMenu.price + (isDessert ? 0 : (size === 'Large' ? 500 : 0) + (shot * 500))) * quantity).toLocaleString()}원 담기
               </button>
             </div>
           </div>

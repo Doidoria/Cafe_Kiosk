@@ -1,78 +1,209 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { collection, onSnapshot, doc, updateDoc, deleteDoc, getDocs, addDoc } from "firebase/firestore"; 
-import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
-import { db, storage } from "../firebase";
+import {
+  collection, onSnapshot, doc, addDoc, updateDoc, deleteDoc, getDocs, query, where,
+  writeBatch, increment, type DocumentReference,
+} from "firebase/firestore";
+import { ref, uploadBytes, getDownloadURL, deleteObject } from "firebase/storage";
+import { onAuthStateChanged, signInWithEmailAndPassword, signOut, type User } from "firebase/auth";
+import { db, storage, auth } from "../firebase";
 import { v4 as uuidv4 } from 'uuid';
+import type { Category, Menu, Order } from "../../types";
+
+const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
+const BATCH_LIMIT = 450; // Firestore 배치 한도(500) 여유분
+
+const DEFAULT_MENUS: Omit<Menu, 'id' | 'createdAt'>[] = [
+  { name: "시그니처 아메리카노", price: 2000, category: "coffee", isSoldOut: false, imageUrl: "/menus/signature-americano.png" },
+  { name: "바닐라 딜라이트", price: 3800, category: "coffee", isSoldOut: false, imageUrl: "/menus/vanilla-delight.png" },
+  { name: "제주 한라봉 에이드", price: 4200, category: "beverage", isSoldOut: false, imageUrl: "/menus/hallabong-ade.png" },
+  { name: "플레인 크로플", price: 3000, category: "dessert", isSoldOut: false, imageUrl: "/menus/plain-croffle.png" },
+  { name: "로컬 아인슈페너", price: 4500, category: "coffee", isSoldOut: false, imageUrl: "/menus/local-einspanner.png" },
+  { name: "디카페인 콜드블루", price: 4000, category: "coffee", isSoldOut: false, imageUrl: "/menus/decaf-coldbrew.png" },
+  { name: "자몽 허니 블랙티", price: 4500, category: "tea", isSoldOut: false, imageUrl: "/menus/grapefruit-honey-blacktea.png" },
+  { name: "앙버터 소금빵", price: 3500, category: "dessert", isSoldOut: false, imageUrl: "/menus/anbutter-saltbread.png" },
+];
+
+/** 관리자 로그인 화면 */
+function LoginForm() {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsLoading(true);
+    setError(null);
+    try {
+      await signInWithEmailAndPassword(auth, email, password);
+    } catch {
+      setError('이메일 또는 비밀번호가 올바르지 않습니다.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-gray-100 flex items-center justify-center p-6">
+      <form onSubmit={handleLogin} className="w-full max-w-sm bg-white p-8 rounded-2xl shadow-sm border border-gray-200 flex flex-col gap-4">
+        <h1 className="text-2xl font-black text-[#224E48]">로컬커피 관리자 로그인</h1>
+        <input type="email" required autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} placeholder="이메일" className="w-full p-3 rounded-xl border border-gray-200 font-bold outline-none focus:border-[#224E48]" />
+        <input type="password" required autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} placeholder="비밀번호" className="w-full p-3 rounded-xl border border-gray-200 font-bold outline-none focus:border-[#224E48]" />
+        {error && <p className="text-sm font-bold text-red-500">{error}</p>}
+        <button type="submit" disabled={isLoading} className="w-full py-3 bg-[#224E48] text-white font-black rounded-xl disabled:opacity-70">
+          {isLoading ? '로그인 중...' : '로그인'}
+        </button>
+      </form>
+    </div>
+  );
+}
 
 export default function AdminPage() {
-  const [allOrders, setAllOrders] = useState<any[]>([]);
-  const [menus, setMenus] = useState<any[]>([]); 
+  const [user, setUser] = useState<User | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+
+  const [allOrders, setAllOrders] = useState<Order[]>([]);
+  const [menus, setMenus] = useState<Menu[]>([]);
   const [activeTab, setActiveTab] = useState<'orders' | 'stats' | 'menus'>('orders');
-  const [newMenu, setNewMenu] = useState({ name: '', price: '', category: 'coffee', imageUrl: '' });
+  const [newMenu, setNewMenu] = useState<{ name: string; price: string; category: Category }>({ name: '', price: '', category: 'coffee' });
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
+  const [isSeeding, setIsSeeding] = useState(false);
+  const [isClosing, setIsClosing] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    return onAuthStateChanged(auth, (u) => {
+      setUser(u);
+      setAuthChecked(true);
+    });
+  }, []);
+
+  // 로그인한 뒤에만 구독 (보안 규칙상 비로그인 시 주문 읽기 불가)
+  useEffect(() => {
+    if (!user) return;
     const unsubOrders = onSnapshot(collection(db, "cafe_orders"), (snapshot) => {
-      const orders = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-      orders.sort((a: any, b: any) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+      const orders = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }) as Order);
+      orders.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
       setAllOrders(orders);
     });
     const unsubMenus = onSnapshot(collection(db, "cafe_menus"), (snapshot) => {
-      const fetchedMenus = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-      setMenus(fetchedMenus);
+      const fetched = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }) as Menu);
+      fetched.sort((a, b) => a.createdAt - b.createdAt);
+      setMenus(fetched);
     });
     return () => { unsubOrders(); unsubMenus(); };
-  }, []);
+  }, [user]);
 
   const completeOrder = async (orderId: string) => {
     await updateDoc(doc(db, "cafe_orders", orderId), { status: "completed" });
   };
-  
+
+  /** 삭제 작업을 배치 한도에 맞춰 나눠 커밋 */
+  const commitDeletes = async (refs: DocumentReference[]) => {
+    for (let i = 0; i < refs.length; i += BATCH_LIMIT) {
+      const batch = writeBatch(db);
+      refs.slice(i, i + BATCH_LIMIT).forEach((r) => batch.delete(r));
+      await batch.commit();
+    }
+  };
+
+  /**
+   * 영업 마감: 완료된 주문을 일별 매출(daily_sales/{date})로 집계 저장한 뒤 삭제.
+   * 대기 중인 주문은 남겨두어 처리 누락을 방지.
+   */
   const handleCloseBusiness = async () => {
-    if (!window.confirm("🚨 정말 영업을 마감하시겠습니까? 오늘 주문 데이터가 삭제됩니다.")) return;
+    if (!window.confirm("🚨 영업을 마감하시겠습니까?\n완료된 주문은 일별 매출로 저장된 뒤 삭제됩니다. (대기 중 주문은 유지)")) return;
+    setIsClosing(true);
     try {
-      const snapshot = await getDocs(collection(db, "cafe_orders"));
-      const promises = snapshot.docs.map(d => deleteDoc(d.ref));
-      await Promise.all(promises);
-      alert("영업 마감 처리가 완료되었습니다.");
-    } catch (error) { alert("초기화 중 오류가 발생했습니다."); }
+      const snapshot = await getDocs(query(collection(db, "cafe_orders"), where("status", "==", "completed")));
+      if (snapshot.empty) {
+        alert("마감할 완료 주문이 없습니다.");
+        return;
+      }
+
+      // 주문 날짜별로 집계
+      const byDate = new Map<string, { revenue: number; count: number; items: Record<string, number> }>();
+      snapshot.docs.forEach((d) => {
+        const order = d.data() as Omit<Order, 'id'>;
+        const agg = byDate.get(order.date) ?? { revenue: 0, count: 0, items: {} };
+        agg.revenue += order.totalPrice;
+        agg.count += 1;
+        order.items?.forEach((item) => {
+          agg.items[item.name] = (agg.items[item.name] ?? 0) + item.quantity;
+        });
+        byDate.set(order.date, agg);
+      });
+
+      // 집계 먼저 저장 (increment로 같은 날 여러 번 마감해도 누적)
+      const summaryBatch = writeBatch(db);
+      byDate.forEach((agg, date) => {
+        const itemIncrements: Record<string, ReturnType<typeof increment>> = {};
+        Object.entries(agg.items).forEach(([name, qty]) => { itemIncrements[name] = increment(qty); });
+        summaryBatch.set(
+          doc(db, "daily_sales", date),
+          { date, revenue: increment(agg.revenue), orderCount: increment(agg.count), itemCounts: itemIncrements },
+          { merge: true }
+        );
+      });
+      await summaryBatch.commit();
+
+      await commitDeletes(snapshot.docs.map((d) => d.ref));
+      alert(`영업 마감 완료: ${snapshot.size}건이 매출 기록으로 저장되었습니다.`);
+    } catch (error) {
+      console.error(error);
+      alert("마감 처리 중 오류가 발생했습니다.");
+    } finally {
+      setIsClosing(false);
+    }
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      setImageFile(file);
-      const reader = new FileReader();
-      reader.onloadend = () => { setImagePreview(reader.result as string); };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      alert('이미지 파일만 업로드할 수 있습니다.');
+      e.target.value = '';
+      return;
     }
+    if (file.size > MAX_IMAGE_SIZE) {
+      alert('이미지는 5MB 이하만 업로드할 수 있습니다.');
+      e.target.value = '';
+      return;
+    }
+    setImageFile(file);
+    const reader = new FileReader();
+    reader.onloadend = () => { setImagePreview(reader.result as string); };
+    reader.readAsDataURL(file);
   };
 
   const handleAddMenu = async (e: React.FormEvent) => {
     e.preventDefault();
-    if(!newMenu.name || !newMenu.price) return alert("이름과 가격을 입력해주세요!");
-    if(!imageFile) return alert("메뉴 이미지를 등록해주세요!");
+    const name = newMenu.name.trim();
+    const price = Number(newMenu.price);
+    if (!name || name.length > 30) return alert("메뉴 이름을 1~30자로 입력해주세요!");
+    if (!Number.isInteger(price) || price <= 0 || price > 100000) return alert("가격은 1~100,000원 사이의 정수로 입력해주세요!");
+    if (!imageFile) return alert("메뉴 이미지를 등록해주세요!");
 
     setIsUploading(true);
     try {
-      const fileName = `uploads/${uuidv4()}_${imageFile.name}`;
-      const storageRef = ref(storage, fileName);
-      const snapshot = await uploadBytes(storageRef, imageFile);
+      const imagePath = `uploads/${uuidv4()}_${imageFile.name}`;
+      const snapshot = await uploadBytes(ref(storage, imagePath), imageFile, { contentType: imageFile.type });
       const imageUrl = await getDownloadURL(snapshot.ref);
 
       await addDoc(collection(db, "cafe_menus"), {
-        name: newMenu.name, price: Number(newMenu.price), category: newMenu.category, imageUrl: imageUrl, isSoldOut: false, createdAt: Date.now()
+        name, price, category: newMenu.category, imageUrl, imagePath, isSoldOut: false, createdAt: Date.now(),
       });
-      setNewMenu({ name: '', price: '', category: 'coffee', imageUrl: '' });
+
+      setNewMenu({ name: '', price: '', category: 'coffee' });
       setImageFile(null); setImagePreview(null);
       if (fileInputRef.current) fileInputRef.current.value = "";
-      alert("새로운 메뉴가 이미지가 함께 등록되었습니다!");
+      alert("새로운 메뉴가 이미지와 함께 등록되었습니다!");
     } catch (error) {
+      console.error(error);
       alert("메뉴 등록 중 오류가 발생했습니다.");
     } finally { setIsUploading(false); }
   };
@@ -80,25 +211,42 @@ export default function AdminPage() {
   const toggleSoldOut = async (menuId: string, currentStatus: boolean) => {
     await updateDoc(doc(db, "cafe_menus", menuId), { isSoldOut: !currentStatus });
   };
-  const deleteMenu = async (menuId: string) => {
-    if(!window.confirm("이 메뉴를 완전히 삭제하시겠습니까?")) return;
-    await deleteDoc(doc(db, "cafe_menus", menuId));
+
+  const deleteMenu = async (menu: Menu) => {
+    if (!window.confirm("이 메뉴를 완전히 삭제하시겠습니까?")) return;
+    await deleteDoc(doc(db, "cafe_menus", menu.id));
+    // Storage 이미지도 함께 삭제 (기본 메뉴의 /menus/* 정적 이미지는 제외)
+    const storagePath = menu.imagePath ?? (menu.imageUrl.startsWith('https://firebasestorage') ? menu.imageUrl : null);
+    if (storagePath) {
+      try { await deleteObject(ref(storage, storagePath)); }
+      catch (error) { console.warn('이미지 삭제 실패(이미 삭제되었을 수 있음):', error); }
+    }
   };
 
   const loadDefaultMenus = async () => {
-    const defaultMenus = [
-      { name: "시그니처 아메리카노", price: 2000, category: "coffee", isSoldOut: false, imageUrl: "" },
-      { name: "바닐라 딜라이트", price: 3800, category: "coffee", isSoldOut: false, imageUrl: "" },
-      { name: "제주 한라봉 에이드", price: 4200, category: "beverage", isSoldOut: false, imageUrl: "" },
-      { name: "플레인 크로플", price: 3000, category: "dessert", isSoldOut: false, imageUrl: "" },
-      { name: "로컬 아인슈페너", price: 4500, category: "coffee", isSoldOut: false, imageUrl: "" },
-      { name: "디카페인 콜드블루", price: 4000, category: "coffee", isSoldOut: false, imageUrl: "" },
-      { name: "자몽 허니 블랙티", price: 4500, category: "tea", isSoldOut: false, imageUrl: "" },
-      { name: "앙버터 소금빵", price: 3500, category: "dessert", isSoldOut: false, imageUrl: "" },
-    ];
-    defaultMenus.forEach(async (menu) => { await addDoc(collection(db, "cafe_menus"), { ...menu, createdAt: Date.now() }); });
-    alert("기본 메뉴 8종이 성공적으로 세팅되었습니다!");
+    if (isSeeding || menus.length > 0) return;
+    setIsSeeding(true);
+    try {
+      const batch = writeBatch(db);
+      const base = Date.now();
+      // createdAt을 1ms씩 다르게 → 정렬 순서 고정
+      DEFAULT_MENUS.forEach((menu, idx) => {
+        batch.set(doc(collection(db, "cafe_menus")), { ...menu, createdAt: base + idx });
+      });
+      await batch.commit();
+      alert("기본 메뉴 8종이 성공적으로 세팅되었습니다!");
+    } catch (error) {
+      console.error(error);
+      alert("기본 메뉴 세팅 중 오류가 발생했습니다.");
+    } finally {
+      setIsSeeding(false);
+    }
   };
+
+  if (!authChecked) {
+    return <div className="min-h-screen flex items-center justify-center text-gray-400 font-bold">확인 중...</div>;
+  }
+  if (!user) return <LoginForm />;
 
   const waitingOrders = allOrders.filter(o => o.status === "waiting");
   const completedOrders = allOrders.filter(o => o.status === "completed");
@@ -106,7 +254,7 @@ export default function AdminPage() {
 
   const itemCounts: Record<string, number> = {};
   completedOrders.forEach(order => {
-    order.items?.forEach((item: any) => {
+    order.items?.forEach((item) => {
       itemCounts[item.name] = (itemCounts[item.name] || 0) + item.quantity;
     });
   });
@@ -118,8 +266,11 @@ export default function AdminPage() {
         <div>
           <div className="flex items-center gap-4">
             <h1 className="text-3xl font-black text-[#224E48]">로컬커피 어드민 시스템 👨‍🍳</h1>
-            <button onClick={handleCloseBusiness} className="bg-red-50 text-red-600 border border-red-200 font-bold px-4 py-2 rounded-lg hover:bg-red-100 transition-colors">
-              영업 마감 (데이터 초기화)
+            <button onClick={handleCloseBusiness} disabled={isClosing} className="bg-red-50 text-red-600 border border-red-200 font-bold px-4 py-2 rounded-lg hover:bg-red-100 transition-colors disabled:opacity-60">
+              {isClosing ? '마감 처리 중...' : '영업 마감'}
+            </button>
+            <button onClick={() => signOut(auth)} className="text-sm font-bold text-gray-500 hover:text-gray-700 px-3 py-2">
+              로그아웃
             </button>
           </div>
           
@@ -150,7 +301,7 @@ export default function AdminPage() {
                 </div>
                 <div className="p-5 flex-1 flex flex-col gap-4 bg-white">
                   {/* 에러 방지 안전장치(?)가 포함된 렌더링 */}
-                  {order.items?.map((item: any, idx: number) => (
+                  {order.items?.map((item, idx) => (
                     <div key={idx} className="flex justify-between items-start">
                       <div>
                         <p className="font-bold text-lg text-gray-800 leading-tight">{item.name}</p>
@@ -203,7 +354,7 @@ export default function AdminPage() {
             <div className="flex justify-between items-center mb-6 border-b pb-4">
               <h3 className="text-2xl font-bold text-gray-800">📋 등록된 메뉴 목록</h3>
               {menus.length === 0 && (
-                <button onClick={loadDefaultMenus} className="bg-[#D8B868] text-white px-4 py-2 rounded-lg font-bold hover:brightness-105 transition-all">기본 메뉴 세팅하기 (8종)</button>
+                <button onClick={loadDefaultMenus} disabled={isSeeding} className="bg-[#D8B868] text-white px-4 py-2 rounded-lg font-bold hover:brightness-105 transition-all disabled:opacity-60">{isSeeding ? '세팅 중...' : '기본 메뉴 세팅하기 (8종)'}</button>
               )}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -223,7 +374,7 @@ export default function AdminPage() {
                     </div>
                     <div className="flex gap-2 mt-3 pt-3 border-t border-gray-200/50">
                       <button onClick={() => toggleSoldOut(menu.id, menu.isSoldOut)} className={`flex-1 py-2 rounded-lg font-bold text-sm ${menu.isSoldOut ? 'bg-green-100 text-green-700 hover:bg-green-200' : 'bg-red-100 text-red-600 hover:bg-red-200'}`}>{menu.isSoldOut ? '품절 해제' : '품절 처리'}</button>
-                      <button onClick={() => deleteMenu(menu.id)} className="px-3 py-2 bg-gray-200 text-gray-600 rounded-lg font-bold text-sm hover:bg-gray-300">삭제</button>
+                      <button onClick={() => deleteMenu(menu)} className="px-3 py-2 bg-gray-200 text-gray-600 rounded-lg font-bold text-sm hover:bg-gray-300">삭제</button>
                     </div>
                   </div>
                 </div>
@@ -241,7 +392,7 @@ export default function AdminPage() {
               </div>
               <div>
                 <label className="text-[#D8B868] font-bold text-sm mb-1 block">카테고리</label>
-                <select value={newMenu.category} onChange={e => setNewMenu({...newMenu, category: e.target.value})} className="w-full p-3 rounded-xl bg-white text-gray-800 font-bold outline-none">
+                <select value={newMenu.category} onChange={e => setNewMenu({...newMenu, category: e.target.value as Category})} className="w-full p-3 rounded-xl bg-white text-gray-800 font-bold outline-none">
                   <option value="coffee">커피</option><option value="beverage">음료</option><option value="tea">티</option><option value="dessert">디저트</option>
                 </select>
               </div>

@@ -159,8 +159,11 @@ firestore.rules       Firestore 보안 규칙
 
 ## 화면
 
-<img width="2160" height="3840" alt="cafe-kiosk vercel app_" src="https://github.com/user-attachments/assets/7302550c-a86a-44ad-9ad7-a99a2cc5b6bf" />
-<img width="2160" height="3840" alt="cafe-kiosk vercel app_ (1)" src="https://github.com/user-attachments/assets/68363535-edf7-4df6-ac24-97f3292cb4e0" />
-<img width="2160" height="3840" alt="cafe-kiosk vercel app_admin (1)" src="https://github.com/user-attachments/assets/4ee3cdab-2cad-4f4e-944b-340520bcaa02" />
-<img width="2160" height="3840" alt="cafe-kiosk vercel app_admin (2)" src="https://github.com/user-attachments/assets/1fb363db-9286-4f1b-a1c3-999d24d2132f" />
-<img width="2160" height="3840" alt="cafe-kiosk vercel app_admin" src="https://github.com/user-attachments/assets/11280227-2b36-429f-88e9-71be65052177" />
+### 키오스크 (`/`)
+<!-- 키오스크 캡처(1080×1920): 이 줄 아래에 이미지를 넣고 width="360" 지정 -->
+
+### 관리자 · 픽업 안내
+
+| 주문 보드 (`/admin`) | 매출 기록 (`/admin`) | 픽업 안내 (`/display`) |
+| --- | --- | --- |
+| <!-- 주문 보드 캡처(1920×1080) --> | <!-- 매출 기록 캡처(1920×1080) --> | <!-- 픽업 안내 캡처(1920×1080) --> |

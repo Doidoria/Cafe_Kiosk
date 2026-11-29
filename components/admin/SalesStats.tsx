@@ -1,4 +1,5 @@
 import type { Order } from "../../types";
+import SalesHistory from "./SalesHistory";
 
 interface SalesStatsProps {
   activeOrders: Order[];
@@ -19,7 +20,7 @@ export default function SalesStats({ activeOrders, completedOrders }: SalesStats
   const popularItems = Object.entries(itemCounts).sort((a, b) => b[1] - a[1]).slice(0, 3);
 
   const cards = [
-    { label: '오늘 총 매출', value: totalRevenue.toLocaleString(), unit: '원', border: 'border-accent' },
+    { label: '마감 전 매출', value: totalRevenue.toLocaleString(), unit: '원', border: 'border-accent' },
     { label: '픽업 완료 건수', value: completedOrders.length, unit: '건', border: 'border-brand' },
     { label: '처리 중인 주문', value: activeOrders.length, unit: '건', border: 'border-danger' },
   ];
@@ -35,7 +36,7 @@ export default function SalesStats({ activeOrders, completedOrders }: SalesStats
         ))}
       </div>
       <div className="bg-white p-8 rounded-2xl shadow-sm border border-gray-200">
-        <h3 className="text-2xl font-bold text-gray-800 mb-6">오늘의 인기 메뉴 Top 3</h3>
+        <h3 className="text-2xl font-bold text-gray-800 mb-6">마감 전 인기 메뉴 Top 3</h3>
         {popularItems.length === 0 ? (
           <p className="text-gray-400 font-medium">아직 판매된 메뉴가 없습니다.</p>
         ) : (
@@ -50,6 +51,7 @@ export default function SalesStats({ activeOrders, completedOrders }: SalesStats
           </div>
         )}
       </div>
+      <SalesHistory />
     </div>
   );
 }

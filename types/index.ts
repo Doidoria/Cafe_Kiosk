@@ -63,3 +63,11 @@ export interface OrderResponse {
   orderNumber: number;
   totalPrice: number;
 }
+
+/** 영업 마감 때 날짜별로 누적되는 매출 기록 (daily_sales/{date}) */
+export interface DailySales {
+  date: string;
+  revenue: number;
+  orderCount: number;
+  itemCounts: Record<string, number>;
+}

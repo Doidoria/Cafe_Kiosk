@@ -4,6 +4,7 @@ import { useCallback, useState } from "react";
 import { useCartStore } from "../store/useCartStore";
 import { toast } from "../store/useFeedbackStore";
 import { useMenus } from "../hooks/useMenus";
+import { useIdleReset } from "../hooks/useIdleReset";
 import { createOrder } from "../lib/orders";
 import MenuGrid from "../components/kiosk/MenuGrid";
 import CartPanel from "../components/kiosk/CartPanel";
@@ -19,6 +20,8 @@ const categories: { id: 'all' | Category; name: string }[] = [
   { id: 'dessert', name: '디저트/스낵' },
 ];
 
+const IDLE_RESET_MS = 60_000;
+
 export default function Home() {
   const { cart, addToCart, clearCart } = useCartStore();
   const { menus, isLoading } = useMenus();
@@ -29,6 +32,16 @@ export default function Home() {
   const [receipt, setReceipt] = useState<Receipt | null>(null);
 
   const closeReceipt = useCallback(() => setReceipt(null), []);
+
+  // 손님이 화면을 떠나면 다음 손님을 위해 처음 상태로 되돌린다
+  const hasSession = cart.length > 0 || selectedMenu !== null || activeCategory !== 'all';
+  const resetSession = useCallback(() => {
+    clearCart();
+    setSelectedMenu(null);
+    setActiveCategory('all');
+    toast.info('일정 시간 동안 사용이 없어 처음 화면으로 돌아왔습니다.');
+  }, [clearCart]);
+  useIdleReset(IDLE_RESET_MS, resetSession, hasSession && !isPaying && receipt === null);
 
   const handleAdd = (item: CartItem) => {
     addToCart(item);

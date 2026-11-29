@@ -5,8 +5,7 @@ export interface Menu {
   name: string;
   price: number;
   category: Category;
-  imageUrl: string;
-  imagePath?: string; // Storage 경로 (삭제 시 사용)
+  imageUrl: string; // /menus/* 정적 이미지 또는 https 외부 URL
   isSoldOut: boolean;
   createdAt: number;
 }

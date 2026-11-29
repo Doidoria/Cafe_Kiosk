@@ -1,7 +1,6 @@
 rules_version = '2';
 
-// ⚠️ 이 Firebase 프로젝트(dotaikun-web)는 DoTaiKun-WEB과 함께 사용 중입니다.
-//    이 파일만 배포하면 DoTaiKun 컬렉션 접근이 모두 막히므로, DoTaiKun 규칙과 합쳐서 배포하세요.
+// Cafe_Kiosk 전용 Firebase 프로젝트(Spark 무료 플랜) 기준 규칙입니다.
 // ⚠️ ADMIN_UID 를 Firebase 콘솔 > Authentication 에서 만든 관리자 계정 UID로 바꾸세요.
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -19,7 +18,11 @@ service cloud.firestore {
         && request.resource.data.price is int
         && request.resource.data.price > 0
         && request.resource.data.category in ['coffee', 'beverage', 'tea', 'dessert']
-        && request.resource.data.isSoldOut is bool;
+        && request.resource.data.isSoldOut is bool
+        // 이미지: public/menus 정적 경로 또는 https 외부 URL
+        && request.resource.data.imageUrl is string
+        && request.resource.data.imageUrl.size() <= 500
+        && request.resource.data.imageUrl.matches('^(/menus/[A-Za-z0-9._-]+|https://.+)$');
       allow delete: if isAdmin();
     }
 

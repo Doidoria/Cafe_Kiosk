@@ -1,17 +1,15 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import {
   collection, onSnapshot, doc, addDoc, updateDoc, deleteDoc, getDocs, query, where,
   writeBatch, increment, type DocumentReference,
 } from "firebase/firestore";
-import { ref, uploadBytes, getDownloadURL, deleteObject } from "firebase/storage";
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut, type User } from "firebase/auth";
-import { db, storage, auth } from "../firebase";
-import { v4 as uuidv4 } from 'uuid';
+import { db, auth } from "../firebase";
 import type { Category, Menu, Order } from "../../types";
+import { PRESET_MENU_IMAGES, MAX_IMAGE_URL_LENGTH, isValidImageUrl } from "../../lib/menuImages";
 
-const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
 const BATCH_LIMIT = 450; // Firestore 배치 한도(500) 여유분
 
 const DEFAULT_MENUS: Omit<Menu, 'id' | 'createdAt'>[] = [
@@ -68,12 +66,10 @@ export default function AdminPage() {
   const [menus, setMenus] = useState<Menu[]>([]);
   const [activeTab, setActiveTab] = useState<'orders' | 'stats' | 'menus'>('orders');
   const [newMenu, setNewMenu] = useState<{ name: string; price: string; category: Category }>({ name: '', price: '', category: 'coffee' });
-  const [imageFile, setImageFile] = useState<File | null>(null);
-  const [imagePreview, setImagePreview] = useState<string | null>(null);
-  const [isUploading, setIsUploading] = useState(false);
+  const [imageUrl, setImageUrl] = useState<string>('');
+  const [isSaving, setIsSaving] = useState(false);
   const [isSeeding, setIsSeeding] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     return onAuthStateChanged(auth, (u) => {
@@ -161,51 +157,27 @@ export default function AdminPage() {
     }
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      alert('이미지 파일만 업로드할 수 있습니다.');
-      e.target.value = '';
-      return;
-    }
-    if (file.size > MAX_IMAGE_SIZE) {
-      alert('이미지는 5MB 이하만 업로드할 수 있습니다.');
-      e.target.value = '';
-      return;
-    }
-    setImageFile(file);
-    const reader = new FileReader();
-    reader.onloadend = () => { setImagePreview(reader.result as string); };
-    reader.readAsDataURL(file);
-  };
-
   const handleAddMenu = async (e: React.FormEvent) => {
     e.preventDefault();
     const name = newMenu.name.trim();
     const price = Number(newMenu.price);
+    const image = imageUrl.trim();
     if (!name || name.length > 30) return alert("메뉴 이름을 1~30자로 입력해주세요!");
     if (!Number.isInteger(price) || price <= 0 || price > 100000) return alert("가격은 1~100,000원 사이의 정수로 입력해주세요!");
-    if (!imageFile) return alert("메뉴 이미지를 등록해주세요!");
+    if (!isValidImageUrl(image)) return alert("기본 이미지를 선택하거나 https:// 로 시작하는 이미지 주소를 입력해주세요!");
 
-    setIsUploading(true);
+    setIsSaving(true);
     try {
-      const imagePath = `uploads/${uuidv4()}_${imageFile.name}`;
-      const snapshot = await uploadBytes(ref(storage, imagePath), imageFile, { contentType: imageFile.type });
-      const imageUrl = await getDownloadURL(snapshot.ref);
-
       await addDoc(collection(db, "cafe_menus"), {
-        name, price, category: newMenu.category, imageUrl, imagePath, isSoldOut: false, createdAt: Date.now(),
+        name, price, category: newMenu.category, imageUrl: image, isSoldOut: false, createdAt: Date.now(),
       });
-
       setNewMenu({ name: '', price: '', category: 'coffee' });
-      setImageFile(null); setImagePreview(null);
-      if (fileInputRef.current) fileInputRef.current.value = "";
-      alert("새로운 메뉴가 이미지와 함께 등록되었습니다!");
+      setImageUrl('');
+      alert("새로운 메뉴가 등록되었습니다!");
     } catch (error) {
       console.error(error);
       alert("메뉴 등록 중 오류가 발생했습니다.");
-    } finally { setIsUploading(false); }
+    } finally { setIsSaving(false); }
   };
 
   const toggleSoldOut = async (menuId: string, currentStatus: boolean) => {
@@ -215,12 +187,6 @@ export default function AdminPage() {
   const deleteMenu = async (menu: Menu) => {
     if (!window.confirm("이 메뉴를 완전히 삭제하시겠습니까?")) return;
     await deleteDoc(doc(db, "cafe_menus", menu.id));
-    // Storage 이미지도 함께 삭제 (기본 메뉴의 /menus/* 정적 이미지는 제외)
-    const storagePath = menu.imagePath ?? (menu.imageUrl.startsWith('https://firebasestorage') ? menu.imageUrl : null);
-    if (storagePath) {
-      try { await deleteObject(ref(storage, storagePath)); }
-      catch (error) { console.warn('이미지 삭제 실패(이미 삭제되었을 수 있음):', error); }
-    }
   };
 
   const loadDefaultMenus = async () => {
@@ -386,9 +352,33 @@ export default function AdminPage() {
             <h3 className="text-2xl font-bold text-[#FAF5E8] mb-6">✨ 신규 메뉴 등록</h3>
             <form onSubmit={handleAddMenu} className="flex flex-col gap-4">
               <div>
-                <label className="text-[#D8B868] font-bold text-sm mb-1 block">메뉴 이미지 (필수)</label>
-                <input type="file" accept="image/*" onChange={handleFileChange} ref={fileInputRef} className="w-full text-sm text-[#FAF5E8] file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-bold file:bg-[#FAF5E8] file:text-[#224E48] hover:file:bg-[#D8B868]" />
-                {imagePreview && <div className="mt-3 w-32 h-32 rounded-lg bg-gray-100 overflow-hidden border-2 border-[#D8B868] shadow-inner"><img src={imagePreview} alt="프리뷰" className="w-full h-full object-cover" /></div>}
+                <label className="text-[#D8B868] font-bold text-sm mb-2 block">메뉴 이미지 (필수)</label>
+                <div className="grid grid-cols-4 gap-2">
+                  {PRESET_MENU_IMAGES.map((preset) => (
+                    <button
+                      key={preset.src}
+                      type="button"
+                      onClick={() => setImageUrl(preset.src)}
+                      className={`rounded-lg overflow-hidden border-2 bg-white transition-all ${imageUrl === preset.src ? 'border-[#D8B868] ring-2 ring-[#D8B868]' : 'border-transparent opacity-80 hover:opacity-100'}`}
+                    >
+                      <img src={preset.src} alt={preset.label} className="w-full aspect-square object-cover" />
+                      <span className="block text-[11px] font-bold text-gray-600 py-1">{preset.label}</span>
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="url"
+                  value={imageUrl}
+                  maxLength={MAX_IMAGE_URL_LENGTH}
+                  onChange={e => setImageUrl(e.target.value)}
+                  placeholder="또는 이미지 주소 입력 (https://...)"
+                  className="w-full mt-3 p-3 rounded-xl bg-white text-gray-800 text-sm font-bold outline-none"
+                />
+                {isValidImageUrl(imageUrl.trim()) && (
+                  <div className="mt-3 w-32 h-32 rounded-lg bg-gray-100 overflow-hidden border-2 border-[#D8B868] shadow-inner">
+                    <img src={imageUrl.trim()} alt="미리보기" className="w-full h-full object-cover" />
+                  </div>
+                )}
               </div>
               <div>
                 <label className="text-[#D8B868] font-bold text-sm mb-1 block">카테고리</label>
@@ -404,8 +394,8 @@ export default function AdminPage() {
                 <label className="text-[#D8B868] font-bold text-sm mb-1 block">가격 (원)</label>
                 <input type="number" value={newMenu.price} onChange={e => setNewMenu({...newMenu, price: e.target.value})} placeholder="예) 4500" className="w-full p-3 rounded-xl bg-white text-gray-800 font-bold outline-none"/>
               </div>
-              <button type="submit" disabled={isUploading} className="w-full py-4 mt-2 bg-[#D8B868] text-[#224E48] font-black text-xl rounded-xl shadow-md hover:brightness-110 transition-all active:scale-95 disabled:opacity-70 disabled:cursor-not-allowed">
-                {isUploading ? '이미지 업로드 중...' : '새 메뉴 등록하기'}
+              <button type="submit" disabled={isSaving} className="w-full py-4 mt-2 bg-[#D8B868] text-[#224E48] font-black text-xl rounded-xl shadow-md hover:brightness-110 transition-all active:scale-95 disabled:opacity-70 disabled:cursor-not-allowed">
+                {isSaving ? '등록 중...' : '새 메뉴 등록하기'}
               </button>
             </form>
           </div>

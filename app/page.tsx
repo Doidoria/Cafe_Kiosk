@@ -7,6 +7,7 @@ import { db } from "./firebase";
 import Image from "next/image";
 import type { CartItem, Category, Menu } from "../types";
 import { getDateKey, getTimeLabel } from "../lib/date";
+import { isLocalImage } from "../lib/menuImages";
 
 const categories: { id: 'all' | Category; name: string }[] = [
   { id: 'all', name: '전체' },
@@ -180,6 +181,8 @@ export default function Home() {
                         fill
                         className="object-cover transition-transform duration-300 group-hover:scale-105"
                         sizes="(max-width: 640px) 100vw, (max-width: 1280px) 33vw, 25vw"
+                        // 외부 URL은 도메인을 미리 알 수 없어 최적화 없이 표시
+                        unoptimized={!isLocalImage(item.imageUrl)}
                       />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center text-gray-300 text-sm font-bold">NO IMAGE</div>

@@ -6,6 +6,7 @@ import type { Order } from "../types";
 /** 보안 규칙상 관리자만 읽을 수 있으므로 로그인 후에만 enabled로 켠다 */
 export function useOrders(enabled: boolean) {
   const [orders, setOrders] = useState<Order[]>([]);
+  const [isLoaded, setIsLoaded] = useState(false);
 
   useEffect(() => {
     if (!enabled) return;
@@ -13,9 +14,10 @@ export function useOrders(enabled: boolean) {
       const list = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }) as Order);
       list.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
       setOrders(list);
+      setIsLoaded(true);
     });
     return () => unsub();
   }, [enabled]);
 
-  return orders;
+  return { orders, isLoaded };
 }

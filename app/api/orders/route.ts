@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { FieldValue } from "firebase-admin/firestore";
 import { getAdminDb } from "../../../lib/server/firebaseAdmin";
 import { isRateLimited } from "../../../lib/server/rateLimit";
 import { getDateKey, getTimeLabel } from "../../../lib/date";
@@ -77,6 +78,7 @@ export async function POST(request: NextRequest) {
     const dateKey = getDateKey(now);
     const counterRef = db.collection("cafe_counters").doc(dateKey);
     const orderRef = db.collection("cafe_orders").doc();
+    const displayRef = db.collection("cafe_display").doc(dateKey);
     const menuIds = [...new Set(requested.map((i) => i.menuId))];
 
     const result = await db.runTransaction<OrderResponse>(async (tx) => {
@@ -111,6 +113,8 @@ export async function POST(request: NextRequest) {
       const orderNumber = (counterSnap.exists ? (counterSnap.get("count") as number) : 0) + 1;
 
       tx.set(counterRef, { count: orderNumber });
+      // 접수된 주문은 픽업 안내 화면의 '준비 중'에 바로 표시
+      tx.set(displayRef, { date: dateKey, preparing: FieldValue.arrayUnion(orderNumber) }, { merge: true });
       tx.set(orderRef, {
         orderNumber,
         items,

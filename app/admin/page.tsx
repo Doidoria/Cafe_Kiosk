@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { onAuthStateChanged, signOut, type User } from "firebase/auth";
-import { LogOut } from "lucide-react";
+import { Bell, BellOff, LogOut, MonitorPlay } from "lucide-react";
 import { auth } from "../firebase";
 import { useMenus } from "../../hooks/useMenus";
 import { useOrders } from "../../hooks/useOrders";
+import { useNewOrderAlert } from "../../hooks/useNewOrderAlert";
 import { closeBusiness } from "../../lib/orders";
 import { confirmDialog, toast } from "../../store/useFeedbackStore";
 import LoginForm from "../../components/admin/LoginForm";
@@ -27,7 +29,8 @@ export default function AdminPage() {
   const [activeTab, setActiveTab] = useState<Tab>('orders');
   const [isClosing, setIsClosing] = useState(false);
 
-  const orders = useOrders(!!user);
+  const { orders, isLoaded } = useOrders(!!user);
+  const { soundEnabled, toggleSound } = useNewOrderAlert(orders, isLoaded);
   const { menus } = useMenus(!!user);
 
   useEffect(() => {
@@ -64,7 +67,7 @@ export default function AdminPage() {
   }
   if (!user) return <LoginForm />;
 
-  const waitingOrders = orders.filter((o) => o.status === 'waiting');
+  const activeOrders = orders.filter((o) => o.status !== 'completed');
   const completedOrders = orders.filter((o) => o.status === 'completed');
 
   return (
@@ -76,6 +79,18 @@ export default function AdminPage() {
             <button onClick={handleCloseBusiness} disabled={isClosing} className="bg-red-50 text-red-600 border border-red-200 font-bold px-4 py-2 rounded-lg hover:bg-red-100 transition-colors disabled:opacity-60">
               {isClosing ? '마감 처리 중...' : '영업 마감'}
             </button>
+            <button
+              onClick={toggleSound}
+              aria-pressed={soundEnabled}
+              className="flex items-center gap-1 text-sm font-bold text-gray-500 hover:text-gray-700 px-3 py-2"
+            >
+              {soundEnabled ? <Bell size={16} /> : <BellOff size={16} />}
+              {soundEnabled ? '알림음 켜짐' : '알림음 꺼짐'}
+            </button>
+            <Link href="/display" target="_blank" rel="noreferrer" className="flex items-center gap-1 text-sm font-bold text-gray-500 hover:text-gray-700 px-3 py-2">
+              <MonitorPlay size={16} />
+              픽업 안내 화면
+            </Link>
             <button onClick={() => signOut(auth)} className="flex items-center gap-1 text-sm font-bold text-gray-500 hover:text-gray-700 px-3 py-2">
               <LogOut size={16} />
               로그아웃
@@ -96,13 +111,13 @@ export default function AdminPage() {
         </div>
         {activeTab === 'orders' && (
           <div className="bg-danger text-white px-6 py-3 rounded-xl font-bold text-lg shadow-md animate-pulse">
-            대기중인 주문: <span className="text-white text-2xl ml-1">{waitingOrders.length}</span>건
+            처리 중인 주문: <span className="text-white text-2xl ml-1">{activeOrders.length}</span>건
           </div>
         )}
       </header>
 
-      {activeTab === 'orders' && <OrderBoard orders={waitingOrders} />}
-      {activeTab === 'stats' && <SalesStats waitingOrders={waitingOrders} completedOrders={completedOrders} />}
+      {activeTab === 'orders' && <OrderBoard orders={activeOrders} />}
+      {activeTab === 'stats' && <SalesStats activeOrders={activeOrders} completedOrders={completedOrders} />}
       {activeTab === 'menus' && <MenuManager menus={menus} />}
     </div>
   );

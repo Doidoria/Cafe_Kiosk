@@ -1,13 +1,13 @@
 import type { Order } from "../../types";
 
 interface SalesStatsProps {
-  waitingOrders: Order[];
+  activeOrders: Order[];
   completedOrders: Order[];
 }
 
 const RANK_COLORS = ['bg-accent', 'bg-gray-400', 'bg-yellow-700'];
 
-export default function SalesStats({ waitingOrders, completedOrders }: SalesStatsProps) {
+export default function SalesStats({ activeOrders, completedOrders }: SalesStatsProps) {
   const totalRevenue = completedOrders.reduce((acc, order) => acc + order.totalPrice, 0);
 
   const itemCounts: Record<string, number> = {};
@@ -20,8 +20,8 @@ export default function SalesStats({ waitingOrders, completedOrders }: SalesStat
 
   const cards = [
     { label: '오늘 총 매출', value: totalRevenue.toLocaleString(), unit: '원', border: 'border-accent' },
-    { label: '오늘 판매된 건수', value: completedOrders.length, unit: '건', border: 'border-brand' },
-    { label: '대기 중인 밀린 주문', value: waitingOrders.length, unit: '건', border: 'border-danger' },
+    { label: '픽업 완료 건수', value: completedOrders.length, unit: '건', border: 'border-brand' },
+    { label: '처리 중인 주문', value: activeOrders.length, unit: '건', border: 'border-danger' },
   ];
 
   return (

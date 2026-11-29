@@ -1,8 +1,8 @@
 import {
-  collection, doc, getDocs, increment, query, updateDoc, where, writeBatch,
+  arrayRemove, arrayUnion, collection, doc, getDocs, increment, query, where, writeBatch,
 } from "firebase/firestore";
 import { db } from "../app/firebase";
-import type { CartItem, Order, OrderRequestItem, OrderResponse } from "../types";
+import { NEXT_STATUS, type CartItem, type Order, type OrderRequestItem, type OrderResponse } from "../types";
 
 const BATCH_LIMIT = 450; // Firestore 배치 한도(500)보다 여유 있게
 
@@ -25,8 +25,24 @@ export async function createOrder(items: CartItem[]): Promise<OrderResponse> {
   return data as OrderResponse;
 }
 
-export async function completeOrder(orderId: string): Promise<void> {
-  await updateDoc(doc(db, "cafe_orders", orderId), { status: "completed" });
+/**
+ * 주문을 다음 상태로 넘기고, 픽업 안내 화면용 번호 목록도 같은 배치로 갱신한다.
+ * 관리자 화면이 여러 개 열려 있어도 겹쳐 쓰지 않도록 arrayUnion/arrayRemove를 쓴다.
+ */
+export async function advanceOrder(order: Order): Promise<void> {
+  const next = NEXT_STATUS[order.status];
+  if (!next) return;
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, "cafe_orders", order.id), { status: next });
+
+  const displayRef = doc(db, "cafe_display", order.date);
+  if (next === "ready") {
+    batch.set(displayRef, { date: order.date, preparing: arrayRemove(order.orderNumber), ready: arrayUnion(order.orderNumber) }, { merge: true });
+  } else if (next === "completed") {
+    batch.set(displayRef, { date: order.date, ready: arrayRemove(order.orderNumber) }, { merge: true });
+  }
+  await batch.commit();
 }
 
 /**

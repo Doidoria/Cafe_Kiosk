@@ -31,10 +31,23 @@ service cloud.firestore {
 
     match /cafe_orders/{orderId} {
       allow read, delete: if isAdmin();
+      // 상태는 접수 → 제조중 → 픽업대기 → 픽업완료 순서로 한 단계씩만 바꿀 수 있다
       allow update: if isAdmin()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
-        && request.resource.data.status == 'completed';
+        && (
+          (resource.data.status == 'waiting' && request.resource.data.status == 'preparing')
+          || (resource.data.status == 'preparing' && request.resource.data.status == 'ready')
+          || (resource.data.status == 'ready' && request.resource.data.status == 'completed')
+        );
       allow create: if false;
+    }
+
+    // 픽업 안내 화면(/display)용 공개 문서. 주문 내역 없이 번호만 담는다.
+    match /cafe_display/{dateKey} {
+      allow read: if true;
+      allow write: if isAdmin()
+        && request.resource.data.keys().hasOnly(['date', 'preparing', 'ready'])
+        && request.resource.data.date == dateKey;
     }
 
     match /daily_sales/{dateKey} {

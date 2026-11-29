@@ -25,7 +25,21 @@ export interface CartItem {
   options?: CartOptions;
 }
 
-export type OrderStatus = 'waiting' | 'completed';
+/** 접수 → 제조중 → 픽업대기 → 픽업완료. completed만 매출 집계 대상 */
+export type OrderStatus = 'waiting' | 'preparing' | 'ready' | 'completed';
+
+export const NEXT_STATUS: Partial<Record<OrderStatus, OrderStatus>> = {
+  waiting: 'preparing',
+  preparing: 'ready',
+  ready: 'completed',
+};
+
+/** 픽업 안내 화면용 공개 문서. 주문 내역 없이 번호만 담는다 */
+export interface DisplayBoard {
+  date: string;
+  preparing: number[];
+  ready: number[];
+}
 
 export interface Order {
   id: string;

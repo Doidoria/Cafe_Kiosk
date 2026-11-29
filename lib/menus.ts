@@ -2,7 +2,7 @@ import { addDoc, collection, deleteDoc, doc, updateDoc, writeBatch } from "fireb
 import { db } from "../app/firebase";
 import type { Menu } from "../types";
 
-export type NewMenuInput = Pick<Menu, "name" | "price" | "category" | "imageUrl">;
+export type MenuInput = Pick<Menu, "name" | "price" | "category" | "imageUrl">;
 
 const DEFAULT_MENUS: Omit<Menu, "id" | "createdAt">[] = [
   { name: "시그니처 아메리카노", price: 2000, category: "coffee", isSoldOut: false, imageUrl: "/menus/signature-americano.png" },
@@ -15,8 +15,12 @@ const DEFAULT_MENUS: Omit<Menu, "id" | "createdAt">[] = [
   { name: "앙버터 소금빵", price: 3500, category: "dessert", isSoldOut: false, imageUrl: "/menus/anbutter-saltbread.png" },
 ];
 
-export async function addMenu(input: NewMenuInput): Promise<void> {
+export async function addMenu(input: MenuInput): Promise<void> {
   await addDoc(collection(db, "cafe_menus"), { ...input, isSoldOut: false, createdAt: Date.now() });
+}
+
+export async function updateMenu(menuId: string, input: MenuInput): Promise<void> {
+  await updateDoc(doc(db, "cafe_menus", menuId), { ...input });
 }
 
 export async function setSoldOut(menuId: string, isSoldOut: boolean): Promise<void> {

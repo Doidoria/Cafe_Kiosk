@@ -2,15 +2,26 @@
 
 import { useState } from "react";
 import type { Category, Menu } from "../../types";
-import { addMenu, deleteMenu, seedDefaultMenus, setSoldOut } from "../../lib/menus";
+import { addMenu, deleteMenu, seedDefaultMenus, setSoldOut, updateMenu } from "../../lib/menus";
 import { PRESET_MENU_IMAGES, MAX_IMAGE_URL_LENGTH, isValidImageUrl } from "../../lib/menuImages";
 import { confirmDialog, toast } from "../../store/useFeedbackStore";
 
 const EMPTY_FORM: { name: string; price: string; category: Category } = { name: '', price: '', category: 'coffee' };
 
-function MenuForm() {
-  const [form, setForm] = useState(EMPTY_FORM);
-  const [imageUrl, setImageUrl] = useState('');
+interface MenuFormProps {
+  editingMenu: Menu | null;
+  onDone: () => void;
+}
+
+/** 수정할 메뉴가 바뀌면 key로 다시 마운트해서 폼 초기값을 채운다 */
+function MenuForm({ editingMenu, onDone }: MenuFormProps) {
+  const isEdit = editingMenu !== null;
+  const [form, setForm] = useState(
+    editingMenu
+      ? { name: editingMenu.name, price: String(editingMenu.price), category: editingMenu.category }
+      : EMPTY_FORM
+  );
+  const [imageUrl, setImageUrl] = useState(editingMenu?.imageUrl ?? '');
   const [isSaving, setIsSaving] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -24,13 +35,20 @@ function MenuForm() {
 
     setIsSaving(true);
     try {
-      await addMenu({ name, price, category: form.category, imageUrl: image });
+      const input = { name, price, category: form.category, imageUrl: image };
+      if (editingMenu) {
+        await updateMenu(editingMenu.id, input);
+        toast.success(`${name} 메뉴를 수정했습니다.`);
+      } else {
+        await addMenu(input);
+        toast.success(`${name} 메뉴를 등록했습니다.`);
+      }
       setForm(EMPTY_FORM);
       setImageUrl('');
-      toast.success(`${name} 메뉴를 등록했습니다.`);
+      onDone();
     } catch (error) {
       console.error(error);
-      toast.error('메뉴 등록 중 오류가 발생했습니다.');
+      toast.error(isEdit ? '메뉴 수정 중 오류가 발생했습니다.' : '메뉴 등록 중 오류가 발생했습니다.');
     } finally {
       setIsSaving(false);
     }
@@ -38,7 +56,14 @@ function MenuForm() {
 
   return (
     <div className="flex-1 bg-brand p-6 rounded-2xl shadow-lg h-fit sticky top-8 z-10">
-      <h3 className="text-2xl font-bold text-cream mb-6">신규 메뉴 등록</h3>
+      <div className="flex items-center justify-between mb-6">
+        <h3 className="text-2xl font-bold text-cream">{isEdit ? '메뉴 수정' : '신규 메뉴 등록'}</h3>
+        {isEdit && (
+          <button type="button" onClick={onDone} className="text-sm font-bold text-cream/70 hover:text-cream">
+            수정 취소
+          </button>
+        )}
+      </div>
       <form onSubmit={handleSubmit} className="flex flex-col gap-4">
         <div>
           <label className="text-accent font-bold text-sm mb-2 block">메뉴 이미지 (필수)</label>
@@ -84,7 +109,7 @@ function MenuForm() {
           <input type="number" value={form.price} onChange={e => setForm({ ...form, price: e.target.value })} placeholder="예) 4500" className="w-full p-3 rounded-xl bg-white text-gray-800 font-bold outline-none" />
         </div>
         <button type="submit" disabled={isSaving} className="w-full py-4 mt-2 bg-accent text-brand font-black text-xl rounded-xl shadow-md hover:brightness-110 transition-all active:scale-95 disabled:opacity-70 disabled:cursor-not-allowed">
-          {isSaving ? '등록 중...' : '새 메뉴 등록하기'}
+          {isSaving ? '저장 중...' : isEdit ? '수정 내용 저장' : '새 메뉴 등록하기'}
         </button>
       </form>
     </div>
@@ -93,6 +118,9 @@ function MenuForm() {
 
 export default function MenuManager({ menus }: { menus: Menu[] }) {
   const [isSeeding, setIsSeeding] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  // 수정 중인 메뉴가 삭제되면 자동으로 등록 모드로 돌아간다
+  const editingMenu = menus.find((m) => m.id === editingId) ?? null;
 
   const handleSeed = async () => {
     if (isSeeding || menus.length > 0) return;
@@ -122,6 +150,7 @@ export default function MenuManager({ menus }: { menus: Menu[] }) {
     if (!ok) return;
     try {
       await deleteMenu(menu.id);
+      if (editingId === menu.id) setEditingId(null);
       toast.success('메뉴를 삭제했습니다.');
     } catch (error) {
       console.error(error);
@@ -142,7 +171,7 @@ export default function MenuManager({ menus }: { menus: Menu[] }) {
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {menus.map((menu) => (
-            <div key={menu.id} className={`p-4 rounded-xl border-2 transition-all flex items-start gap-4 ${menu.isSoldOut ? 'border-red-200 bg-red-50/30' : 'border-gray-100 bg-gray-50'}`}>
+            <div key={menu.id} className={`p-4 rounded-xl border-2 transition-all flex items-start gap-4 ${editingId === menu.id ? 'border-accent bg-accent/10' : menu.isSoldOut ? 'border-red-200 bg-red-50/30' : 'border-gray-100 bg-gray-50'}`}>
               <div className="w-24 h-24 rounded-lg bg-gray-100 overflow-hidden border border-gray-200 flex-shrink-0">
                 {menu.imageUrl ? <img src={menu.imageUrl} alt={menu.name} className="w-full h-full object-cover" /> : <div className="w-full h-full flex items-center justify-center text-gray-300 text-xs">NO IMG</div>}
               </div>
@@ -159,6 +188,7 @@ export default function MenuManager({ menus }: { menus: Menu[] }) {
                   <button onClick={() => handleToggleSoldOut(menu)} className={`flex-1 py-2 rounded-lg font-bold text-sm ${menu.isSoldOut ? 'bg-green-100 text-green-700 hover:bg-green-200' : 'bg-red-100 text-red-600 hover:bg-red-200'}`}>
                     {menu.isSoldOut ? '품절 해제' : '품절 처리'}
                   </button>
+                  <button onClick={() => setEditingId(menu.id)} className="px-3 py-2 bg-white border border-gray-200 text-gray-700 rounded-lg font-bold text-sm hover:bg-gray-100">수정</button>
                   <button onClick={() => handleDelete(menu)} className="px-3 py-2 bg-gray-200 text-gray-600 rounded-lg font-bold text-sm hover:bg-gray-300">삭제</button>
                 </div>
               </div>
@@ -167,7 +197,7 @@ export default function MenuManager({ menus }: { menus: Menu[] }) {
         </div>
       </div>
 
-      <MenuForm />
+      <MenuForm key={editingId ?? 'new'} editingMenu={editingMenu} onDone={() => setEditingId(null)} />
     </div>
   );
 }
